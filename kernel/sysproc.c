@@ -74,7 +74,29 @@ sys_sleep(void)
 int
 sys_pgaccess(void)
 {
-  // lab pgtbl: your code here.
+  uint64 p;
+  int num_pages;
+  uint64 bitmask_addr;
+  uint64 bitmask = 0;
+
+  argaddr(0, &p);
+  argint(1, &num_pages);
+  argaddr(2, &bitmask_addr);
+
+  struct proc *pr = myproc();
+
+  for (int i = 0; i < num_pages; i++) { // assuming num_pages <= 32
+    uint64 va = p + PGSIZE * i;
+    pte_t *entry = walk(pr->pagetable, va, 0);
+    if (*entry == 0) continue;
+    if ((*entry) & PTE_A) {
+      bitmask |= (1LL << i);
+      (*entry) ^= PTE_A; // zeroing the access bit
+    }
+  }
+
+  copyout(pr->pagetable, bitmask_addr, (char *)&bitmask, sizeof(bitmask));
+
   return 0;
 }
 #endif
