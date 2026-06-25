@@ -1,0 +1,6 @@
+1. it is the a registers, in call.asm the second arguement is in a2
+2. the compiler inlined the call to f that called g, and replaced the value of f(8) with the immediate of 13
+3. at an offset of 1536 bits from the return address, which is byte 630
+4. the value to return to, which is byte 246
+5. "HE110 World". you would use tha value of 726C64 which is the big endian of the value of "rld", you dont need to change the other value because it is transperent to c
+6. random garbage, it's because printf is reading a2 as the input, but it wasn't given so the previous used value for it is left

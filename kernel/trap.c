@@ -29,6 +29,46 @@ trapinithart(void)
   w_stvec((uint64)kernelvec);
 }
 
+// copy trapframe tf1 to trapframe tf2
+void copy_trapframe(struct trapframe *tf1, struct trapframe *tf2) {
+  tf2->a0 = tf1->a0;
+  tf2->a1 = tf1->a1;
+  tf2->a2 = tf1->a2;
+  tf2->a3 = tf1->a3;
+  tf2->a4 = tf1->a4;
+  tf2->a5 = tf1->a5;
+  tf2->a6 = tf1->a6;
+  tf2->a7 = tf1->a7;
+  tf2->s0 = tf1->s0;
+  tf2->s1 = tf1->s1;
+  tf2->s2 = tf1->s2;
+  tf2->s3 = tf1->s3;
+  tf2->s4 = tf1->s4;
+  tf2->s5 = tf1->s5;
+  tf2->s6 = tf1->s6;
+  tf2->s7 = tf1->s7;
+  tf2->s8 = tf1->s8;
+  tf2->s9 = tf1->s9;
+  tf2->s10 = tf1->s10;
+  tf2->s11 = tf1->s11;
+  tf2->t0 = tf1->t0;
+  tf2->t1 = tf1->t1;
+  tf2->t2 = tf1->t2;
+  tf2->t3 = tf1->t3;
+  tf2->t4 = tf1->t4;
+  tf2->t5 = tf1->t5;
+  tf2->t6 = tf1->t6;
+  tf2->tp = tf1->tp;
+  tf2->gp = tf1->gp;
+  tf2->sp = tf1->sp;
+  tf2->ra = tf1->ra;
+  tf2->kernel_hartid = tf1->kernel_hartid;
+  tf2->epc = tf1->epc;
+  tf2->kernel_trap = tf1->kernel_trap;
+  tf2->kernel_sp = tf1->kernel_sp;
+  tf2->kernel_satp = tf1->kernel_satp;
+}
+
 //
 // handle an interrupt, exception, or system call from user space.
 // called from trampoline.S
@@ -77,8 +117,19 @@ usertrap(void)
     exit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
+  if(which_dev == 2) {
+    if (p->max_ticks) {
+      if (p->ticks < p->max_ticks) {
+        p->ticks++;
+        if (p->ticks == p->max_ticks) {        
+          copy_trapframe(p->trapframe, p->trapframe2);
+          
+          p->trapframe->epc = (uint64)p->sigalarm_handler;
+        }
+      }
+    }
     yield();
+  }
 
   usertrapret();
 }
