@@ -7,18 +7,34 @@
 #define RUNNING     0x1
 #define RUNNABLE    0x2
 
-#define STACK_SIZE  8192
+#define STACK_SIZE  8192000
 #define MAX_THREAD  4
 
 
 struct thread {
-  char       stack[STACK_SIZE]; /* the thread's stack */
+  // uint64 tmp1;
+  // uint64 tmp2; // used for allignment after i calculated the offsets wrong and i really dont want to fix them :(
+  uint64 ra; //  0
+  uint64 sp; //  8
+  uint64 s0; //  16
+  uint64 s1; //  24
+  uint64 s2; //  32
+  uint64 s3; //  40
+  uint64 s4; //  48
+  uint64 s5; //  56
+  uint64 s6; //  64
+  uint64 s7; //  72
+  uint64 s8; //  80
+  uint64 s9; //  88
+  uint64 s10; // 96
+  uint64 s11; // 104
   int        state;             /* FREE, RUNNING, RUNNABLE */
+  char       stack[STACK_SIZE]; /* the thread's stack */
 };
 struct thread all_thread[MAX_THREAD];
 struct thread *current_thread;
 extern void thread_switch(uint64, uint64);
-              
+
 void 
 thread_init(void)
 {
@@ -62,6 +78,7 @@ thread_schedule(void)
      * Invoke thread_switch to switch from t to next_thread:
      * thread_switch(??, ??);
      */
+    thread_switch((uint64)t, (uint64)next_thread);
   } else
     next_thread = 0;
 }
@@ -76,6 +93,8 @@ thread_create(void (*func)())
   }
   t->state = RUNNABLE;
   // YOUR CODE HERE
+  t->ra = (uint64)func; // setting it as the ra so it returns there
+  t->sp = (uint64)t->stack + STACK_SIZE - 8; // the start of the stack
 }
 
 void 
@@ -151,6 +170,9 @@ thread_c(void)
 int 
 main(int argc, char *argv[]) 
 {
+  // printf("%p\n%p\n%p", &all_thread[0].tmp1, &all_thread[0].tmp2, &all_thread[0].s0);
+  // printf("%p\n", (uint64)&all_thread[0].s0 - (uint64)&all_thread[0]);
+  // return 0;
   a_started = b_started = c_started = 0;
   a_n = b_n = c_n = 0;
   thread_init();
