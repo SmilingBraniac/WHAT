@@ -1,0 +1,5 @@
+if two different threads get into the insert method together, they can both create a new entry pointing to the
+same first element, and then both of them will try to say the they the first element, and only the last to do so
+will succeed, while overriding the first to do so.
+the whole part of creating the pointer to the next entry, and then to set yourself as the first entry, should be
+atomic.
