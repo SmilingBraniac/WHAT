@@ -21,12 +21,16 @@ struct run {
 struct {
   struct spinlock lock;
   struct run *freelist;
-} kmem;
+} kmem[NCPU];
 
 void
 kinit()
 {
-  initlock(&kmem.lock, "kmem");
+  for (int i = 0; i < NCPU; i++) {
+    // char *tmpname = "kmem ";
+    // tmpname[4] = '0' + i;
+    initlock(&kmem[i].lock, "kmem");
+  }
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -37,6 +41,27 @@ freerange(void *pa_start, void *pa_end)
   p = (char*)PGROUNDUP((uint64)pa_start);
   for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE)
     kfree(p);
+}
+
+// attempts to steal some memory from a different cpu, if successful returns the stolen page, else NULL
+// interrrupts must be turned off when called, they will remain turned off, it is important not to hold any locks when
+// calling in order to avoid deadlocks
+struct run *attempt_steal(void) {
+  // int mycpu = cpuid();
+  struct run *r;
+  for (int cpu = 0; cpu < NCPU; cpu++) { // iterate over all cpus
+    // if (cpu == mycpu) // skip this cpu
+    //   continue;
+    acquire(&kmem[cpu].lock);
+    r = kmem[cpu].freelist;
+    if (r) { // if we found a page
+      kmem[cpu].freelist = r->next;
+    }
+    release(&kmem[cpu].lock);
+    if (r) // if we found a page
+      return r;
+  }
+  return r;
 }
 
 // Free the page of physical memory pointed at by pa,
@@ -56,10 +81,13 @@ kfree(void *pa)
 
   r = (struct run*)pa;
 
-  acquire(&kmem.lock);
-  r->next = kmem.freelist;
-  kmem.freelist = r;
-  release(&kmem.lock);
+  push_off(); // turn off interrupts
+  int mycpu = cpuid();
+  acquire(&kmem[mycpu].lock);
+  r->next = kmem[mycpu].freelist;
+  kmem[mycpu].freelist = r;
+  release(&kmem[mycpu].lock);
+  pop_off(); // turn interrupts back on
 }
 
 // Allocate one 4096-byte page of physical memory.
@@ -70,11 +98,20 @@ kalloc(void)
 {
   struct run *r;
 
-  acquire(&kmem.lock);
-  r = kmem.freelist;
-  if(r)
-    kmem.freelist = r->next;
-  release(&kmem.lock);
+  push_off(); // turn off interrupts
+  int mycpu = cpuid();
+  acquire(&kmem[mycpu].lock);
+  r = kmem[mycpu].freelist;
+  if(r) {
+    kmem[mycpu].freelist = r->next;  
+    release(&kmem[mycpu].lock);
+  }
+  else {
+    release(&kmem[mycpu].lock);
+    r = attempt_steal(); // try to steal from another cpu  
+  }
+
+  pop_off(); // turn interrupts back on
 
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
