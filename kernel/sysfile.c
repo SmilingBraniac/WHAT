@@ -301,19 +301,15 @@ create(char *path, short type, short major, short minor)
   return 0;
 }
 
-uint64
-sys_open(void)
-{
-  char path[MAXPATH];
-  int fd, omode;
+uint64 sys_open_rec(char *path, int omode, int max_depth) {
+  int fd;
   struct file *f;
   struct inode *ip;
-  int n;
+  // int n;
 
-  argint(1, &omode);
-  if((n = argstr(0, path, MAXPATH)) < 0)
+  if (max_depth == 0)
     return -1;
-
+  
   begin_op();
 
   if(omode & O_CREATE){
@@ -332,6 +328,14 @@ sys_open(void)
       iunlockput(ip);
       end_op();
       return -1;
+    }
+    if (ip->type == T_SYMLINK && !(omode & O_NOFOLLOW)) {
+      char sympath[MAXPATH]; // path symlink is pointing to
+      if (readi(ip, 0, (uint64)sympath, 0, MAXPATH) != MAXPATH)
+        panic("open readi");
+      iunlockput(ip);
+      end_op();
+      return sys_open_rec(sympath, omode, max_depth - 1);
     }
   }
 
@@ -369,6 +373,47 @@ sys_open(void)
 
   return fd;
 }
+
+uint64
+sys_open(void)
+{
+  char path[MAXPATH];
+  int omode;
+  argint(1, &omode);
+  int n;
+  if((n = argstr(0, path, MAXPATH)) < 0)
+    return -1;
+
+  return sys_open_rec(path, omode, 10);
+}
+
+// symlink go brrrrrrrrrr
+uint64
+sys_symlink(void)
+{
+  char target[MAXPATH], path[MAXPATH];
+  struct inode *ip;
+
+  if(argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0)
+    return -1;
+
+  begin_op();
+  ip = create(path, T_SYMLINK, 0, 0);
+  if (!ip) {
+    end_op();
+    return -1;
+  }
+
+  if (writei(ip, 0, (uint64)target, 0, MAXPATH) != MAXPATH)
+    panic("symlink writei");
+  iupdate(ip);
+  iunlockput(ip);
+
+  end_op();
+
+  return 0;
+}
+
 
 uint64
 sys_mkdir(void)
