@@ -321,7 +321,6 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
       *pte ^= PTE_RSW1; // make it a COW page
       inc_ref((void *)PTE2PA(*pte)); // add a reference to it
       flags = PTE_FLAGS(*pte);
-      // printf("uvmcopy1\n");
       if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0){ // map it in the new pagetable
         goto err;
       }
@@ -329,7 +328,6 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
     else if (*pte & PTE_RSW1) { // if the page is already a COW page
       inc_ref((void *)PTE2PA(*pte)); // add a reference to it
       flags = PTE_FLAGS(*pte);
-      // printf("uvmcopy2\n");
       if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0){ // map it in the new pagetable
         goto err;
       }
@@ -337,19 +335,10 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
     else { // not writabale or COW, so we can just map the same page again
       inc_ref((void *)PTE2PA(*pte)); // add a reference to it
       flags = PTE_FLAGS(*pte);
-      // printf("uvmcopy3\n");
       if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0){ // map it in the new pagetable
         goto err;
       }
     }
-    // flags = PTE_FLAGS(*pte);
-    // if((mem = kalloc()) == 0)
-    //   goto err;
-    // memmove(mem, (char*)pa, PGSIZE);
-    // if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-    //   kfree(mem);
-    //   goto err;
-    // }
   }
   return 0;
 
@@ -382,16 +371,13 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
     if (va0 >= MAXVA)
-      return -1; 
-    // printf("dstva: %p\nva0: %p, maxva: %p\n", dstva, va0, MAXVA);
+      return -1;
     pte_t *pte = walk(pagetable, va0, 0);
     if (!pte || !(*pte & PTE_V))
       return -1;
     if (*pte & PTE_RSW1) { // a COW page
-      // printf("cow\n");
       int ref_cnt = get_ref((void *)PTE2PA(*pte));
       if (ref_cnt == 1) { // we are the last reference to it, we can change it to a W file
-        // printf("x\n");
         *pte ^= PTE_RSW1; // remove the COW bit
         *pte ^= PTE_W; // add the W bit
       }
