@@ -68,6 +68,40 @@ usertrap(void)
   } else if((which_dev = devintr()) != 0){
     // ok
   } else {
+    if (r_scause() == 15) { // a page fault of a store type, perhaps writing to a COW page
+      uint64 va = r_stval(); // the faulting va
+      if (va >= MAXVA)
+        goto err;
+      pte_t *pte = walk(p->pagetable, va, 0); // the faulting pte
+      if (*pte & PTE_RSW1) { // if it is a COW page
+        int ref_cnt = get_ref((void *)PTE2PA(*pte));
+        if (ref_cnt == 1) { // we are the last reference to it, we can change it to a W file
+          *pte ^= PTE_RSW1; // remove the COW bit
+          *pte ^= PTE_W; // add the W bit
+          sfence_vma();
+          usertrapret(); // return
+        }
+        // else, we are not the only reference to the page, must copy it
+        dec_ref((void *)PTE2PA(*pte)); // we aren't using the page anymore
+        uint flags = PTE_FLAGS(*pte);
+        flags ^= PTE_RSW1; // remove the COW bit
+        flags ^= PTE_W; // add the W bit
+        char *mem;
+        if((mem = kalloc()) == 0)
+          goto err; // no memory to allocate
+        memmove(mem, (char*)PTE2PA(*pte), PGSIZE); // copy the page to mem
+        // uvmunmap(p->pagetable, PGROUNDDOWN(va), 1, 0); // unmap before remap
+        *pte = PA2PTE(mem) | flags;
+        // if(mappages(p->pagetable, va, PGSIZE, (uint64)mem, flags) != 0){
+        //   kfree(mem); // couldn't map for some reason
+        //   goto err;
+        // }
+        sfence_vma();
+        usertrapret(); // return
+      }
+      // else continue, its an error
+    }
+  err:
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     setkilled(p);

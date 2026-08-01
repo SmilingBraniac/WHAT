@@ -14,6 +14,9 @@ void freerange(void *pa_start, void *pa_end);
 extern char end[]; // first address after kernel.
                    // defined by kernel.ld.
 
+int ref_cnt[PHYSTOP / PGSIZE];  // a reference count for each memory page, noting how many 
+                                // proccesses have access to it (as a COW page it can be more than 1)
+
 struct run {
   struct run *next;
 };
@@ -27,6 +30,10 @@ void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
+  acquire(&kmem.lock);
+  for (int i = 0; i < PHYSTOP / PGSIZE; i++)
+    ref_cnt[i] = 1;
+  release(&kmem.lock);
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -51,6 +58,11 @@ kfree(void *pa)
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
 
+  
+  dec_ref(pa);
+  if (get_ref(pa))// we don't want to free any pages that still have references
+    return;
+
   // Fill with junk to catch dangling refs.
   memset(pa, 1, PGSIZE);
 
@@ -72,11 +84,32 @@ kalloc(void)
 
   acquire(&kmem.lock);
   r = kmem.freelist;
-  if(r)
+  if(r) {
     kmem.freelist = r->next;
+    ref_cnt[(uint64)r / PGSIZE] = 1; // a fresh new page has exactly 1 reference
+  }
   release(&kmem.lock);
 
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
+}
+
+void inc_ref(void *pa) {
+  acquire(&kmem.lock);
+  ref_cnt[(uint64)pa / PGSIZE]++;
+  release(&kmem.lock);
+}
+
+void dec_ref(void *pa) {
+  acquire(&kmem.lock);
+  ref_cnt[(uint64)pa / PGSIZE]--;
+  release(&kmem.lock);
+}
+
+int get_ref(void *pa) {
+  acquire(&kmem.lock);
+  int res = ref_cnt[(uint64)pa / PGSIZE];
+  release(&kmem.lock);
+  return res;
 }

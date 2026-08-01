@@ -308,7 +308,7 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
+  // char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
@@ -316,14 +316,40 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
     if((*pte & PTE_V) == 0)
       panic("uvmcopy: page not present");
     pa = PTE2PA(*pte);
-    flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
-      goto err;
+    if (*pte & PTE_W) { // if the page is writable we need to make it a COW page
+      *pte ^= PTE_W; // make it non writable
+      *pte ^= PTE_RSW1; // make it a COW page
+      inc_ref((void *)PTE2PA(*pte)); // add a reference to it
+      flags = PTE_FLAGS(*pte);
+      // printf("uvmcopy1\n");
+      if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0){ // map it in the new pagetable
+        goto err;
+      }
     }
+    else if (*pte & PTE_RSW1) { // if the page is already a COW page
+      inc_ref((void *)PTE2PA(*pte)); // add a reference to it
+      flags = PTE_FLAGS(*pte);
+      // printf("uvmcopy2\n");
+      if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0){ // map it in the new pagetable
+        goto err;
+      }
+    }
+    else { // not writabale or COW, so we can just map the same page again
+      inc_ref((void *)PTE2PA(*pte)); // add a reference to it
+      flags = PTE_FLAGS(*pte);
+      // printf("uvmcopy3\n");
+      if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0){ // map it in the new pagetable
+        goto err;
+      }
+    }
+    // flags = PTE_FLAGS(*pte);
+    // if((mem = kalloc()) == 0)
+    //   goto err;
+    // memmove(mem, (char*)pa, PGSIZE);
+    // if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
+    //   kfree(mem);
+    //   goto err;
+    // }
   }
   return 0;
 
@@ -351,10 +377,36 @@ uvmclear(pagetable_t pagetable, uint64 va)
 int
 copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 {
+  // printf("copyout, dstva: %p\n", dstva);
   uint64 n, va0, pa0;
-
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
+    if (va0 >= MAXVA)
+      return -1; 
+    // printf("dstva: %p\nva0: %p, maxva: %p\n", dstva, va0, MAXVA);
+    pte_t *pte = walk(pagetable, va0, 0);
+    if (!pte || !(*pte & PTE_V))
+      return -1;
+    if (*pte & PTE_RSW1) { // a COW page
+      // printf("cow\n");
+      int ref_cnt = get_ref((void *)PTE2PA(*pte));
+      if (ref_cnt == 1) { // we are the last reference to it, we can change it to a W file
+        // printf("x\n");
+        *pte ^= PTE_RSW1; // remove the COW bit
+        *pte ^= PTE_W; // add the W bit
+      }
+      else { // we are not the only reference to the page, must copy it
+        dec_ref((void *)PTE2PA(*pte)); // we aren't using the page anymore
+        uint flags = PTE_FLAGS(*pte);
+        flags ^= PTE_RSW1; // remove the COW bit
+        flags ^= PTE_W; // add the W bit
+        char *mem;
+        if((mem = kalloc()) == 0)
+          return -1;
+        memmove(mem, (char*)PTE2PA(*pte), PGSIZE); // copy the page to mem
+        *pte = PA2PTE(mem) | flags;
+      }
+    }
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0)
       return -1;
