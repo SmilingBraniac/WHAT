@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "fcntl.h"
 
 struct cpu cpus[NCPU];
 
@@ -308,6 +309,13 @@ fork(void)
       np->ofile[i] = filedup(p->ofile[i]);
   np->cwd = idup(p->cwd);
 
+  for (int i = 0; i < 16; i++) {
+    np->VMAs[i] = p->VMAs[i];
+    if (p->VMAs[i].in_use) { // we need to duplicate the struct file
+      np->VMAs[i].open_file = filedup(p->VMAs[i].open_file);
+    }
+  }
+
   safestrcpy(np->name, p->name, sizeof(p->name));
 
   pid = np->pid;
@@ -359,6 +367,37 @@ exit(int status)
       p->ofile[fd] = 0;
     }
   }
+
+  // write all mmaped VMAs with MAP_SHARED back to file, and free the virtual memory used
+  acquire(&p->lock);
+  for (int i = 0; i < 16; i++) {
+    if (!p->VMAs[i].in_use) {
+      // release(&p->lock);
+      continue;
+    }
+
+    for (uint64 addr = myproc()->VMAs[i].curr_start; addr < myproc()->VMAs[i].end; addr += PGSIZE) {
+      pte_t *pte = walk(myproc()->pagetable, addr, 0); // 0 for not allocating
+      if (*pte & PTE_V) { // this page is mapped
+        if (myproc()->VMAs[i].flags == MAP_SHARED) { // we need to write back to the file
+          int n = PGSIZE;
+          if (addr + n > myproc()->VMAs[i].curr_end) {
+            n = myproc()->VMAs[i].curr_end - addr;
+          }
+          int offset = addr - myproc()->VMAs[i].start;
+          struct file *f = myproc()->VMAs[i].open_file;
+          release(&myproc()->lock);
+          if (helper_filewrite_offset(f, addr, n, offset) < n) { // couldn't write everything
+            // return -1; // cant return but this is bad
+          }
+          acquire(&myproc()->lock);
+        }
+
+        uvmunmap(myproc()->pagetable, addr, 1, 1); // 1 for freeing the memory
+      }
+    }
+  }
+  release(&myproc()->lock);
 
   begin_op();
   iput(p->cwd);

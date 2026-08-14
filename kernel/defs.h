@@ -8,6 +8,8 @@ struct spinlock;
 struct sleeplock;
 struct stat;
 struct superblock;
+// struct VMA;
+
 
 // bio.c
 void            binit(void);
@@ -187,3 +189,6 @@ void            virtio_disk_intr(void);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))
+
+
+uint64 helper_filewrite_offset(struct file *, uint64, int, int);

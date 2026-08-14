@@ -5,6 +5,9 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "sleeplock.h"
+#include "fs.h"
+#include "file.h"
 
 struct spinlock tickslock;
 uint ticks;
@@ -68,7 +71,91 @@ usertrap(void)
   } else if((which_dev = devintr()) != 0){
     // ok
   } else {
-    if ()
+    // a page fault of a store type or a load type, perhaps writing to or reading from a VMA page
+    if (r_scause() == 15 || r_scause() == 13) {
+      uint64 va = r_stval(); // the faulting va
+      if (va >= MAXVA) {
+        goto err;
+      }
+      acquire(&p->lock);
+      int i = 0;
+      for (; i < 16; i++) {
+        if (p->VMAs[i].in_use && p->VMAs[i].curr_start <= va && va <= p->VMAs[i].curr_end)
+          break;
+      }
+      if (i == 16) { // no match found
+        release(&p->lock);
+        goto err;
+      }
+      // now i is the index of the relevant VMA of our proc and we can use p->VMAs[i]
+      // to finish
+
+      char *mem = kalloc(); // a page of physical memory
+      if (!mem) { // kalloc() failed
+        release(&p->lock);
+        goto err;
+      }
+      memset(mem, 0, PGSIZE); // fill it with zeroes in case we dont read the whol thing
+
+      //// read the file at the relevant offset into physical memory
+
+      uint64 off = va - p->VMAs[i].start; // not curr_start but the real start to calculate correct offset
+      uint64 n = PGSIZE;
+      if (va + n > p->VMAs[i].curr_end) {
+        n = p->VMAs[i].curr_end - va;/////////////////
+      }
+
+      ilock(p->VMAs[i].open_file->ip);
+
+      if (readi(p->VMAs[i].open_file->ip, 0, (uint64)mem, off, n) < n) {
+        iunlock(p->VMAs[i].open_file->ip);
+        kfree(mem);
+        release(&p->lock);
+        goto err;
+      }
+
+      iunlock(p->VMAs[i].open_file->ip);
+          
+      //// map the pt at va to point to the physical memory we just mapped
+      if(mappages(p->pagetable, va, n, (uint64)mem, p->VMAs[i].prot | PTE_V | PTE_U) != 0){
+        kfree(mem); // couldn't map for some reason
+        release(&p->lock);
+        goto err;
+      }
+
+// //////////////
+//       pte_t *pte = walk(p->pagetable, va, 0); // the faulting pte
+// //////////////
+
+//       if (*pte & PTE_RSW1) { // if it is a COW page
+//         int ref_cnt = get_ref((void *)PTE2PA(*pte));
+//         if (ref_cnt == 1) { // we are the last reference to it, we can change it to a W file
+//           *pte ^= PTE_RSW1; // remove the COW bit
+//           *pte ^= PTE_W; // add the W bit
+//           sfence_vma();
+//           usertrapret(); // return
+//         }
+//         // else, we are not the only reference to the page, must copy it
+//         dec_ref((void *)PTE2PA(*pte)); // we aren't using the page anymore
+//         uint flags = PTE_FLAGS(*pte);
+//         flags ^= PTE_RSW1; // remove the COW bit
+//         flags ^= PTE_W; // add the W bit
+//         char *mem;
+//         if((mem = kalloc()) == 0)
+//           goto err; // no memory to allocate
+//         memmove(mem, (char*)PTE2PA(*pte), PGSIZE); // copy the page to mem
+//         // uvmunmap(p->pagetable, PGROUNDDOWN(va), 1, 0); // unmap before remap
+//         *pte = PA2PTE(mem) | flags;
+        // if(mappages(p->pagetable, va, PGSIZE, (uint64)mem, flags) != 0){
+        //   kfree(mem); // couldn't map for some reason
+        //   goto err;
+        // }
+        release(&p->lock);
+        sfence_vma();
+        usertrapret(); // return
+      }
+      //else continue, its an error
+  err:
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     setkilled(p);

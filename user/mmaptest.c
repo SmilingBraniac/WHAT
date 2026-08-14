@@ -196,7 +196,7 @@ mmap_test(void)
   
   // unmap the rest of the mapped memory.
   if (munmap(p+PGSIZE*2, PGSIZE) == -1)
-    err("munmap (4)");
+    err("munmap (4)");////
 
   printf("test not-mapped unmap: OK\n");
     
